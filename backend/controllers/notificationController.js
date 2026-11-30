@@ -25,10 +25,8 @@ const createNotification = async (req, res) => {
         });
 
     } catch (error) {
-        res.status(500).json({
-            message: "Failed to create notification",
-            error: error.message
-        });
+        console.error("Failed to create notification:", error.message);
+        res.status(500).json({ message: "Failed to create notification. Please try again." });
     }
 };
 
@@ -47,10 +45,8 @@ const getNotifications = async (req, res) => {
         });
 
     } catch (error) {
-        res.status(500).json({
-            message: "Failed to fetch notifications",
-            error: error.message
-        });
+        console.error("Failed to fetch notifications:", error.message);
+        res.status(500).json({ message: "Could not load notifications. Please try again." });
     }
 };
 
@@ -83,10 +79,8 @@ const markAsRead = async (req, res) => {
         });
 
     } catch (error) {
-        res.status(500).json({
-            message: "Failed to update notification",
-            error: error.message
-        });
+        console.error("Failed to update notification:", error.message);
+        res.status(500).json({ message: "Could not update notification. Please try again." });
     }
 };
 

@@ -1,5 +1,5 @@
 ﻿
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, LockKeyhole, Mail } from "lucide-react";
 import API from "../services/api";
@@ -9,6 +9,8 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [notice] = useState(() => sessionStorage.getItem("registrationMessage") || "");
+  useEffect(() => { sessionStorage.removeItem("registrationMessage"); }, []);
 
   const navigate = useNavigate();
 
@@ -46,11 +48,13 @@ export default function Login() {
         <p className="subtitle">Keep track of everything you lend.</p>
 
         <form onSubmit={handleSubmit}>
-          <label>Email address</label>
+          <label htmlFor="login-email">Email address</label>
           <div className="input-wrapper">
             <Mail size={18} />
             <input
               type="email"
+              id="login-email"
+              autoComplete="email"
               placeholder="Enter your email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -58,11 +62,13 @@ export default function Login() {
             />
           </div>
 
-          <label>Password</label>
+          <label htmlFor="login-password">Password</label>
           <div className="input-wrapper">
             <LockKeyhole size={18} />
             <input
               type="password"
+              id="login-password"
+              autoComplete="current-password"
               placeholder="Enter your password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -70,7 +76,8 @@ export default function Login() {
             />
           </div>
 
-          {error && <p style={{ color: "red" }}>{error}</p>}
+          {notice && <p className="form-notice" role="status">{notice}</p>}
+          {error && <p className="form-error" role="alert">{error}</p>}
 
           <button type="submit" className="primary-button" disabled={loading}>
             {loading ? "Logging in..." : "Login"}

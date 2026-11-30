@@ -2,14 +2,22 @@
 const Lending = require("../models/Lending");
 const Item = require("../models/Item");
 const User = require("../models/User");
+const Notification = require("../models/Notification");
+const mongoose = require("mongoose");
 const crypto = require("crypto");
+
+const notify = async (details) => {
+    try { await Notification.create(details); }
+    catch (error) { console.error("Could not create notification:", error.message); }
+};
 
 // CREATE A LENDING RECORD
 const createLending = async (req, res) => {
     try {
-        const { itemId, borrowerId, expectedReturnDate } = req.body;
+        const { itemId, expectedReturnDate } = req.body;
+        const borrowerEmail = typeof req.body.borrowerEmail === "string" ? req.body.borrowerEmail.trim().toLowerCase() : "";
 
-        if (!itemId || !borrowerId || !expectedReturnDate) {
+        if (!itemId || !borrowerEmail || !expectedReturnDate) {
             return res.status(400).json({
                 message: "Please provide all required details"
             });
@@ -23,24 +31,7 @@ const createLending = async (req, res) => {
             });
         }
 
-        const item = await Item.findOne({
-            _id: itemId,
-            owner: req.user.id
-        });
-
-        if (!item) {
-            return res.status(404).json({
-                message: "Item not found or you are not its owner"
-            });
-        }
-
-        if (item.availability !== "available") {
-            return res.status(400).json({
-                message: "This item is already lent"
-            });
-        }
-
-        const borrower = await User.findById(borrowerId);
+        const borrower = await User.findOne({ email: borrowerEmail });
 
         if (!borrower) {
             return res.status(404).json({
@@ -54,31 +45,53 @@ const createLending = async (req, res) => {
             });
         }
 
-        // Generate QR token
+        if (!mongoose.isValidObjectId(itemId)) {
+            return res.status(404).json({ message: "Item not found or is already lent" });
+        }
         const qrToken = crypto.randomBytes(32).toString("hex");
+        const session = await mongoose.startSession();
+        let item;
+        let lending;
+        try {
+            await session.withTransaction(async () => {
+                item = await Item.findOneAndUpdate(
+                    { _id: itemId, owner: req.user.id, availability: "available" },
+                    { $set: { availability: "lent" } },
+                    { new: true, session }
+                );
+                if (!item) {
+                    const error = new Error("Item not found or is already lent");
+                    error.statusCode = 404;
+                    throw error;
+                }
 
-        const lending = await Lending.create({
-            item: item._id,
-            lender: req.user.id,
-            borrower: borrower._id,
-            expectedReturnDate: returnDate,
-            status: "lent",
-            qrToken
-        });
-
-        item.availability = "lent";
-        await item.save();
+                [lending] = await Lending.create([{
+                    item: item._id,
+                    lender: req.user.id,
+                    borrower: borrower._id,
+                    expectedReturnDate: returnDate,
+                    status: "lent",
+                    qrToken
+                }], { session });
+                await Notification.create([{
+                    recipient: borrower._id,
+                    message: `${req.user.name} lent you “${item.name}”. Please confirm you received it.`,
+                    type: "general",
+                    relatedLending: lending._id
+                }], { session });
+            });
+        } finally {
+            await session.endSession();
+        }
 
         res.status(201).json({
             message: "Item lent successfully",
-            lending
+            lending: { ...lending.toObject(), qrToken: undefined }
         });
 
     } catch (error) {
-        res.status(500).json({
-            message: "Failed to create lending record",
-            error: error.message
-        });
+        console.error("Failed to create lending record:", error.message);
+        res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : "Failed to create lending record. Please try again." });
     }
 };
 
@@ -118,9 +131,9 @@ const getLendings = async (req, res) => {
         });
 
     } catch (error) {
+        console.error("Failed to fetch lending records:", error.message);
         res.status(500).json({
             message: "Failed to fetch lending records",
-            error: error.message
         });
     }
 };
@@ -137,56 +150,60 @@ const confirmReturn = async (req, res) => {
             });
         }
 
-        const lending = await Lending.findOne({
-            qrToken
-        }).select("+qrToken");
+        const session = await mongoose.startSession();
+        let lending;
+        let updated;
+        try {
+            await session.withTransaction(async () => {
+                lending = await Lending.findOne({ qrToken, status: "lent" }).select("+qrToken").session(session);
+                if (!lending) {
+                    const error = new Error("Invalid QR code");
+                    error.statusCode = 404;
+                    throw error;
+                }
+                if (lending.lender.toString() !== req.user.id) {
+                    const error = new Error("Only the lender can confirm the return");
+                    error.statusCode = 403;
+                    throw error;
+                }
 
-        if (!lending) {
-            return res.status(404).json({
-                message: "Invalid QR code"
+                updated = await Lending.findOneAndUpdate(
+                    { _id: lending._id, lender: req.user.id, status: "lent", qrToken },
+                    { $set: { status: "returned", returnedAt: new Date() }, $unset: { qrToken: 1 } },
+                    { new: true, session }
+                );
+                if (!updated) {
+                    const error = new Error("This return was already confirmed. Refresh and check the record.");
+                    error.statusCode = 409;
+                    throw error;
+                }
+
+                const releasedItem = await Item.findOneAndUpdate(
+                    { _id: lending.item, owner: req.user.id, availability: "lent" },
+                    { $set: { availability: "available" } },
+                    { new: true, session }
+                );
+                if (!releasedItem) throw new Error("The lent item could not be released");
+                await Notification.create([{
+                    recipient: lending.borrower,
+                    message: "The lender confirmed your item was returned.",
+                    type: "return",
+                    relatedLending: lending._id
+                }], { session });
             });
+        } finally {
+            await session.endSession();
         }
-
-        // Only lender can confirm return
-        if (lending.lender.toString() !== req.user.id) {
-            return res.status(403).json({
-                message: "Only the lender can confirm the return"
-            });
-        }
-
-        if (lending.status === "returned") {
-            return res.status(400).json({
-                message: "This item has already been returned"
-            });
-        }
-
-        lending.status = "returned";
-        lending.returnedAt = new Date();
-
-        await lending.save();
-
-        // Invalidate QR token
-        await Lending.updateOne(
-            { _id: lending._id },
-            { $unset: { qrToken: 1 } }
-        );
-
-        // Make item available again
-        await Item.findByIdAndUpdate(lending.item, {
-            availability: "available"
-        });
-
-        lending.qrToken = undefined;
 
         res.status(200).json({
             message: "Item return confirmed successfully",
-            lending
+            lending: updated
         });
 
     } catch (error) {
-        res.status(500).json({
-            message: "Failed to confirm return",
-            error: error.message
+        console.error("Failed to confirm return:", error.message);
+        res.status(error.statusCode || 500).json({
+            message: error.statusCode ? error.message : "Failed to confirm return",
         });
     }
 };
@@ -195,31 +212,13 @@ const confirmReturn = async (req, res) => {
 // BORROWER ACKNOWLEDGES ITEM RECEIPT
 const acknowledgeLending = async (req, res) => {
     try {
-        const lending = await Lending.findOne({
-            _id: req.params.id,
-            borrower: req.user.id
-        });
-
-        if (!lending) {
-            return res.status(404).json({
-                message: "Lending record not found"
-            });
-        }
-
-        if (lending.status === "returned") {
-            return res.status(400).json({
-                message: "This item has already been returned"
-            });
-        }
-
-        if (lending.borrowerAcknowledged) {
-            return res.status(400).json({
-                message: "You have already acknowledged this item"
-            });
-        }
-
-        lending.borrowerAcknowledged = true;
-        await lending.save();
+        const lending = await Lending.findOneAndUpdate(
+            { _id: req.params.id, borrower: req.user.id, status: "lent", borrowerAcknowledged: false },
+            { $set: { borrowerAcknowledged: true } },
+            { new: true }
+        );
+        if (!lending) return res.status(409).json({ message: "This item is unavailable or has already been acknowledged." });
+        await notify({ recipient: lending.lender, message: `${req.user.name} confirmed receiving the item.`, type: "general", relatedLending: lending._id });
 
         res.status(200).json({
             message: "Item receipt acknowledged successfully",
@@ -227,9 +226,9 @@ const acknowledgeLending = async (req, res) => {
         });
 
     } catch (error) {
+        console.error("Failed to acknowledge item:", error.message);
         res.status(500).json({
             message: "Failed to acknowledge item",
-            error: error.message
         });
     }
 };
@@ -283,21 +282,23 @@ const requestExtension = async (req, res) => {
             });
         }
 
-        lending.requestedReturnDate = newDate;
-        lending.extensionRequestedAt = new Date();
-        lending.extensionStatus = "pending";
-
-        await lending.save();
+        const updated = await Lending.findOneAndUpdate(
+            { _id: lending._id, borrower: req.user.id, status: "lent", extensionStatus: { $ne: "pending" }, expectedReturnDate: lending.expectedReturnDate },
+            { $set: { requestedReturnDate: newDate, extensionRequestedAt: new Date(), extensionStatus: "pending" } },
+            { new: true }
+        );
+        if (!updated) return res.status(409).json({ message: "The return date changed or another request is pending. Refresh and try again." });
+        await notify({ recipient: updated.lender, message: `${req.user.name} requested a later return date.`, type: "extension", relatedLending: updated._id });
 
         res.status(200).json({
             message: "Extension request submitted successfully",
-            lending
+            lending: updated
         });
 
     } catch (error) {
+        console.error("Failed to request extension:", error.message);
         res.status(500).json({
             message: "Failed to request extension",
-            error: error.message
         });
     }
 };
@@ -337,23 +338,25 @@ const respondToExtension = async (req, res) => {
             });
         }
 
-        if (action === "approved") {
-            lending.expectedReturnDate = lending.requestedReturnDate;
-        }
-
-        lending.extensionStatus = action;
-
-        await lending.save();
+        const updates = { extensionStatus: action };
+        if (action === "approved") updates.expectedReturnDate = lending.requestedReturnDate;
+        const updated = await Lending.findOneAndUpdate(
+            { _id: lending._id, lender: req.user.id, status: "lent", extensionStatus: "pending" },
+            { $set: updates },
+            { new: true }
+        );
+        if (!updated) return res.status(409).json({ message: "This extension request has already been answered." });
+        await notify({ recipient: updated.borrower, message: action === "approved" ? `Your new return date was approved: ${new Date(updated.expectedReturnDate).toLocaleDateString()}.` : "Your request for a later return date was declined.", type: "extension", relatedLending: updated._id });
 
         res.status(200).json({
             message: `Extension request ${action} successfully`,
-            lending
+            lending: updated
         });
 
     } catch (error) {
+        console.error("Failed to respond to extension:", error.message);
         res.status(500).json({
             message: "Failed to respond to extension request",
-            error: error.message
         });
     }
 };

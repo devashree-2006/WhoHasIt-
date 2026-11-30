@@ -6,7 +6,7 @@ import {
   Plus, Trash2, X
 } from "lucide-react";
 import API from "../services/api";
-import { QRCodeSVG } from "qrcode.react";
+import { logout } from "../services/session";
 
 export default function MyItems() {
   const [items, setItems] = useState([]);
@@ -15,12 +15,13 @@ export default function MyItems() {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
   const [description, setDescription] = useState("");
-  const [borrowerId, setBorrowerId] = useState("");
+  const [borrowerEmail, setBorrowerEmail] = useState("");
   const [expectedReturnDate, setExpectedReturnDate] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [qrToken, setQrToken] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState("");
 
   const token = localStorage.getItem("token");
   const config = {
@@ -28,6 +29,8 @@ export default function MyItems() {
   };
 
   const fetchItems = async () => {
+    setLoading(true);
+    setError("");
     try {
       const response = await API.get("/items", config);
       setItems(response.data.items || []);
@@ -39,11 +42,16 @@ export default function MyItems() {
   };
 
   useEffect(() => {
+    // This async loader sets state after the protected API request resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchItems();
+    // This page loads once on entry; the loader itself is async.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleAddItem = async (e) => {
     e.preventDefault();
+    setSaving(true);
     try {
       const response = await API.post(
         "/items",
@@ -60,10 +68,14 @@ export default function MyItems() {
       setMessage("Item added successfully!");
     } catch (err) {
       setError(err.response?.data?.message || "Failed to add item");
+    } finally {
+      setSaving(false);
     }
   };
 
   const deleteItem = async (id) => {
+    if (!window.confirm("Remove this item from your list?")) return;
+    setDeletingId(id);
     try {
       await API.delete(`/items/${id}`, config);
       setItems((prev) => prev.filter((item) => item._id !== id));
@@ -71,30 +83,28 @@ export default function MyItems() {
       setError("");
     } catch (err) {
       setError(err.response?.data?.message || "Failed to delete item");
+    } finally {
+      setDeletingId("");
     }
   };
 
 const handleLendItem = async (e) => {
   e.preventDefault();
+  setSaving(true);
 
   try {
-    const response = await API.post(
+    await API.post(
       "/lendings",
       {
         itemId: lendingItem._id,
-        borrowerId,
+        borrowerEmail,
         expectedReturnDate
       },
       config
     );
 
-    const generatedToken = response.data.lending?.qrToken;
-    if (generatedToken) {
-      setQrToken(generatedToken);
-    }
-
     setLendingItem(null);
-    setBorrowerId("");
+    setBorrowerEmail("");
     setExpectedReturnDate("");
     setMessage("Item lent successfully!");
     setError("");
@@ -102,6 +112,8 @@ const handleLendItem = async (e) => {
     await fetchItems();
   } catch (err) {
     setError(err.response?.data?.message || "Failed to lend item");
+  } finally {
+    setSaving(false);
   }
 };
 
@@ -109,19 +121,21 @@ const handleLendItem = async (e) => {
     (item) => item.availability === "available"
   ).length;
 
-  const today = new Date().toLocaleDateString("en-CA");
+  const tomorrowDate = new Date();
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const firstReturnDate = `${tomorrowDate.getFullYear()}-${String(tomorrowDate.getMonth() + 1).padStart(2, "0")}-${String(tomorrowDate.getDate()).padStart(2, "0")}`;
 
   return (
     <div className="dashboard-page">
       <aside className="sidebar">
         <h2 className="sidebar-brand">WhoHasIt<span>?</span></h2>
-        <nav>
+        <nav aria-label="Main navigation">
           <Link to="/dashboard"><LayoutDashboard size={19} /> Dashboard</Link>
           <Link to="/items" className="active"><Package size={19} /> My Items</Link>
           <Link to="/lendings"><Handshake size={19} /> My Lendings</Link>
           <Link to="/notifications"><Bell size={19} /> Notifications</Link>
         </nav>
-        <Link to="/login" className="logout-link">Logout</Link>
+        <button className="logout-link" onClick={logout}>Log out</button>
       </aside>
 
       <main className="dashboard-main">
@@ -130,31 +144,13 @@ const handleLendItem = async (e) => {
             <h1>My Items</h1>
             <p>Manage the belongings you own and share.</p>
           </div>
-          <button className="primary-button" onClick={() => setShowForm(!showForm)}>
-            <Plus size={18} /> Add Item
+          <button className="primary-button" onClick={() => { setShowForm((visible) => !visible); setLendingItem(null); }} disabled={saving}>
+            <Plus size={18} /> {showForm ? "Close form" : "Add Item"}
           </button>
         </header>
 
-        {error && <p style={{ color: "red" }}>{error}</p>}
-        {message && <p style={{ color: "green" }}>{message}</p>}
-
-        {qrToken && (
-  <section className="activity-section">
-    <h2>Item Return QR Code</h2>
-    <p>Show this QR code when returning the item.</p>
-
-    <QRCodeSVG value={qrToken} size={220} />
-
-    <p>Keep this QR code private.</p>
-
-    <button
-      className="primary-button"
-      onClick={() => setQrToken("")}
-    >
-      Close QR Code
-    </button>
-  </section>
-)}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {message && <p className="form-notice" role="status">{message}</p>}
 
         {showForm && (
           <section className="activity-section">
@@ -163,16 +159,16 @@ const handleLendItem = async (e) => {
               <button onClick={() => setShowForm(false)}><X size={20} /></button>
             </div>
             <form onSubmit={handleAddItem}>
-              <label>Item Name</label>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Enter item name" required />
+              <label htmlFor="item-name">Item Name</label>
+              <input id="item-name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder="Enter item name" required />
 
-              <label>Category</label>
-              <input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Eg: Electronics, Books" required />
+              <label htmlFor="item-category">Category</label>
+              <input id="item-category" value={category} maxLength={60} onChange={(e) => setCategory(e.target.value)} placeholder="Eg: Electronics, Books" required />
 
-              <label>Description</label>
-              <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Describe your item" />
+              <label htmlFor="item-description">Description</label>
+              <textarea id="item-description" value={description} maxLength={1000} onChange={(e) => setDescription(e.target.value)} placeholder="Describe your item" />
 
-              <button className="primary-button" type="submit">Save Item</button>
+              <button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving…" : "Save Item"}</button>
             </form>
           </section>
         )}
@@ -185,25 +181,29 @@ const handleLendItem = async (e) => {
             </div>
 
             <form onSubmit={handleLendItem}>
-              <label>Borrower's User ID</label>
+              <label htmlFor="borrower-email">Borrower’s email address</label>
               <input
-                value={borrowerId}
-                onChange={(e) => setBorrowerId(e.target.value)}
-                placeholder="Enter borrower's MongoDB User ID"
+                id="borrower-email"
+                type="email"
+                autoComplete="email"
+                value={borrowerEmail}
+                onChange={(e) => setBorrowerEmail(e.target.value)}
+                placeholder="name@example.com"
                 required
               />
 
-              <label>Expected Return Date</label>
+              <label htmlFor="expected-return-date">Expected Return Date</label>
               <input
+                id="expected-return-date"
                 type="date"
-                min={today}
+                min={firstReturnDate}
                 value={expectedReturnDate}
                 onChange={(e) => setExpectedReturnDate(e.target.value)}
                 required
               />
 
-              <button className="primary-button" type="submit">
-                Confirm Lending
+              <button className="primary-button" type="submit" disabled={saving}>
+                {saving ? "Saving…" : "Confirm Lending"}
               </button>
             </form>
           </section>
@@ -212,12 +212,12 @@ const handleLendItem = async (e) => {
         <section className="stats-grid">
           <div className="stat-card">
             <Package size={25} />
-            <h3>{items.length}</h3>
+            <h3>{loading ? "…" : items.length}</h3>
             <p>Total Items Added</p>
           </div>
           <div className="stat-card">
             <Package size={25} />
-            <h3>{availableItems}</h3>
+            <h3>{loading ? "…" : availableItems}</h3>
             <p>Available Items</p>
           </div>
         </section>
@@ -227,8 +227,13 @@ const handleLendItem = async (e) => {
 
           {loading ? (
             <p>Loading items...</p>
+          ) : error && items.length === 0 ? (
+            <div className="empty-state">
+              <p>We couldn’t load your items.</p>
+              <button className="secondary-button" onClick={fetchItems}>Try again</button>
+            </div>
           ) : items.length === 0 ? (
-            <p>No items added yet. Click Add Item to get started.</p>
+            <div className="empty-state"><h3>No items yet</h3><p>Add an item to start keeping track of things you lend.</p><button className="primary-button" onClick={() => setShowForm(true)}>Add your first item</button></div>
           ) : (
             <div className="stats-grid">
               {items.map((item) => (
@@ -237,17 +242,19 @@ const handleLendItem = async (e) => {
                   <h3>{item.name}</h3>
                   <p>{item.category}</p>
                   <p>{item.description}</p>
-                  <span>{item.availability}</span>
+                  <span className={`item-status ${item.availability}`}>{item.availability === "available" ? "Available" : "With borrower"}</span>
 
                   {item.availability === "available" && (
-                    <button onClick={() => setLendingItem(item)}>
+                    <button className="secondary-button" onClick={() => { setShowForm(false); setLendingItem(item); }}>
                       <Handshake size={16} /> Lend Item
                     </button>
                   )}
 
-                  <button onClick={() => deleteItem(item._id)}>
-                    <Trash2 size={16} /> Remove
-                  </button>
+                  {item.availability === "available" ? (
+                    <button className="secondary-button" disabled={deletingId === item._id} onClick={() => deleteItem(item._id)}>
+                      <Trash2 size={16} /> {deletingId === item._id ? "Removing…" : "Remove"}
+                    </button>
+                  ) : <p className="muted-note">You can remove this item after it’s returned.</p>}
                 </div>
               ))}
             </div>

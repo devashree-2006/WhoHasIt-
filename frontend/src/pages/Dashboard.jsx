@@ -11,6 +11,7 @@ import {
   Clock
 } from "lucide-react";
 import API from "../services/api";
+import { logout } from "../services/session";
 
 export default function Dashboard() {
   const [itemCount, setItemCount] = useState(0);
@@ -19,6 +20,7 @@ export default function Dashboard() {
   const [recentActivity, setRecentActivity] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     const fetchDashboardData = async () => {
@@ -61,7 +63,7 @@ export default function Dashboard() {
     };
 
     fetchDashboardData();
-  }, []);
+  }, [refreshKey]);
 
   return (
     <div className="dashboard-page">
@@ -70,7 +72,7 @@ export default function Dashboard() {
           WhoHasIt<span>?</span>
         </h2>
 
-        <nav>
+        <nav aria-label="Main navigation">
           <Link to="/dashboard" className="active">
             <LayoutDashboard size={19} /> Dashboard
           </Link>
@@ -85,9 +87,7 @@ export default function Dashboard() {
           </Link>
         </nav>
 
-        <Link to="/login" className="logout-link">
-          Logout
-        </Link>
+        <button className="logout-link" onClick={logout}>Log out</button>
       </aside>
 
       <main className="dashboard-main">
@@ -97,11 +97,13 @@ export default function Dashboard() {
             <p>Welcome to WhoHasIt!</p>
           </div>
 
-          <Link to="/notifications" className="notification-link">
+          <Link to="/notifications" className="notification-link" aria-label={`${notificationCount} unread notifications`}>
             <Bell size={21} />
             {notificationCount > 0 && <span>{notificationCount}</span>}
           </Link>
         </header>
+
+        {error && <div className="form-error" role="alert"><p>{error}</p><button className="secondary-button" onClick={() => { setLoading(true); setError(""); setRefreshKey((key) => key + 1); }}>Try again</button></div>}
 
         <section className="welcome-section">
           <div>
@@ -119,7 +121,7 @@ export default function Dashboard() {
         <section className="stats-grid">
           <div className="stat-card">
             <Package size={25} />
-            <h3>{loading ? "..." : itemCount}</h3>
+            <h3>{loading ? "…" : error ? "—" : itemCount}</h3>
             <p>My Items</p>
             <Link to="/items">
               Explore <ArrowRight size={15} />
@@ -128,7 +130,7 @@ export default function Dashboard() {
 
           <div className="stat-card">
             <Handshake size={25} />
-            <h3>{loading ? "..." : lendingCount}</h3>
+            <h3>{loading ? "…" : error ? "—" : lendingCount}</h3>
             <p>My Lendings</p>
             <Link to="/lendings">
               Explore <ArrowRight size={15} />
@@ -137,7 +139,7 @@ export default function Dashboard() {
 
           <div className="stat-card">
             <Bell size={25} />
-            <h3>{loading ? "..." : notificationCount}</h3>
+            <h3>{loading ? "…" : error ? "—" : notificationCount}</h3>
             <p>Unread Notifications</p>
             <Link to="/notifications">
               Explore <ArrowRight size={15} />
@@ -152,13 +154,13 @@ export default function Dashboard() {
             {loading ? (
               <p>Loading activity...</p>
             ) : error ? (
-              <p>{error}</p>
+              <p>Activity could not be loaded.</p>
             ) : recentActivity.length === 0 ? (
               <p>Your lending activity will appear here.</p>
             ) : (
               recentActivity.map((lending) => (
                 <p key={lending._id}>
-                  {lending.item?.name || "Item"} — {lending.status}
+                  {lending.item?.name || "Item"} — {lending.status === "returned" ? "Returned" : "With borrower"}
                 </p>
               ))
             )}

@@ -10,14 +10,30 @@ import {
   Info
 } from "lucide-react";
 import API from "../services/api";
+import { logout } from "../services/session";
 
 export default function Notifications() {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+  const typeLabels = { reminder: "Reminder", extension: "Return date request", return: "Return update", general: "Account update" };
+
+  const markRead = async (id) => {
+    setBusyId(id);
+    try {
+      await API.put(`/notifications/${id}/read`, {}, { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } });
+      setNotifications((items) => items.map((item) => item._id === id ? { ...item, isRead: true } : item));
+      setError("");
+    } catch (err) { setError(err.response?.data?.message || "Could not update notification"); }
+    finally { setBusyId(""); }
+  };
 
   useEffect(() => {
     const fetchNotifications = async () => {
+      setLoading(true);
+      setError("");
       try {
         const token = localStorage.getItem("token");
 
@@ -39,7 +55,7 @@ export default function Notifications() {
     };
 
     fetchNotifications();
-  }, []);
+  }, [refreshKey]);
 
   const unreadCount = notifications.filter(
     (notification) => !notification.isRead
@@ -52,7 +68,7 @@ export default function Notifications() {
           WhoHasIt<span>?</span>
         </h2>
 
-        <nav>
+        <nav aria-label="Main navigation">
           <Link to="/dashboard">
             <LayoutDashboard size={19} /> Dashboard
           </Link>
@@ -67,7 +83,7 @@ export default function Notifications() {
           </Link>
         </nav>
 
-        <Link to="/login" className="logout-link">Logout</Link>
+        <button className="logout-link" onClick={logout}>Log out</button>
       </aside>
 
       <main className="dashboard-main">
@@ -82,13 +98,13 @@ export default function Notifications() {
         <section className="stats-grid">
           <div className="stat-card">
             <Bell size={25} />
-            <h3>{notifications.length}</h3>
+            <h3>{loading ? "…" : error ? "—" : notifications.length}</h3>
             <p>Total Notifications</p>
           </div>
 
           <div className="stat-card">
             <CheckCheck size={25} />
-            <h3>{unreadCount}</h3>
+            <h3>{loading ? "…" : error ? "—" : unreadCount}</h3>
             <p>Unread Notifications</p>
           </div>
         </section>
@@ -99,7 +115,7 @@ export default function Notifications() {
           {loading ? (
             <p>Loading notifications...</p>
           ) : error ? (
-            <p>{error}</p>
+            <div className="empty-state"><p className="form-error" role="alert">{error}</p><button className="secondary-button" onClick={() => setRefreshKey((key) => key + 1)}>Try again</button></div>
           ) : notifications.length === 0 ? (
             <div className="empty-state">
               <Info size={45} />
@@ -108,13 +124,14 @@ export default function Notifications() {
             </div>
           ) : (
             notifications.map((notification) => (
-              <div className="stat-card" key={notification._id}>
+              <div className={`stat-card notification-card${notification.isRead ? "" : " unread"}`} key={notification._id}>
                 <Bell size={20} />
                 <h3>{notification.message}</h3>
-                <p>{notification.type}</p>
+                <p>{typeLabels[notification.type] || "Update"}</p>
                 <p>
                   {notification.isRead ? "Read" : "Unread"}
                 </p>
+                {!notification.isRead && <button className="secondary-button" disabled={busyId === notification._id} onClick={() => markRead(notification._id)}>{busyId === notification._id ? "Saving…" : "Mark as read"}</button>}
               </div>
             ))
           )}

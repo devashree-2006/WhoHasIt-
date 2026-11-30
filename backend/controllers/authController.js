@@ -6,12 +6,14 @@ const jwt = require("jsonwebtoken");
 // REGISTER USER
 const registerUser = async (req, res) => {
     try {
-        const { name, email, password } = req.body;
+        const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
+        const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+        const { password } = req.body;
 
         // Check if all fields are provided
-        if (!name || !email || !password) {
+        if (!name || name.length > 100 || !email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof password !== "string" || password.length < 8 || password.length > 128) {
             return res.status(400).json({
-                message: "Please fill in all fields"
+                message: "Enter a name, a valid email, and a password between 8 and 128 characters"
             });
         }
 
@@ -44,10 +46,11 @@ const registerUser = async (req, res) => {
         });
 
     } catch (error) {
-        res.status(500).json({
-            message: "Registration failed",
-            error: error.message
-        });
+        if (error.code === 11000) {
+            return res.status(409).json({ message: "An account with this email already exists." });
+        }
+        console.error("Registration failed:", error.message);
+        res.status(500).json({ message: "Registration failed. Please try again." });
     }
 };
 
@@ -55,9 +58,10 @@ const registerUser = async (req, res) => {
 // LOGIN USER
 const loginUser = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+        const { password } = req.body;
 
-        if (!email || !password) {
+        if (!email || email.length > 254 || typeof password !== "string" || !password || password.length > 128) {
             return res.status(400).json({
                 message: "Please enter email and password"
             });
@@ -83,7 +87,7 @@ const loginUser = async (req, res) => {
 
         // Generate JWT token
         const token = jwt.sign(
-            { id: user._id },
+            { id: user._id, tokenVersion: user.tokenVersion || 0 },
             process.env.JWT_SECRET,
             { expiresIn: "7d" }
         );
@@ -99,15 +103,24 @@ const loginUser = async (req, res) => {
         });
 
     } catch (error) {
-        res.status(500).json({
-            message: "Login failed",
-            error: error.message
-        });
+        console.error("Login failed:", error.message);
+        res.status(500).json({ message: "Login failed. Please try again." });
+    }
+};
+
+const logoutUser = async (req, res) => {
+    try {
+        await User.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1 } });
+        res.status(200).json({ message: "You have been logged out." });
+    } catch (error) {
+        console.error("Logout failed:", error.message);
+        res.status(500).json({ message: "Could not log out. Please try again." });
     }
 };
 
 
 module.exports = {
     registerUser,
-    loginUser
+    loginUser,
+    logoutUser
 };

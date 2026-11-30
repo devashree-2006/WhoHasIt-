@@ -104,3 +104,18 @@ flowchart TD
     C --> B
     B --> M[Dashboard and Lending History]
 ```
+
+## Running locally
+
+Requirements: Node.js and a MongoDB replica set or Atlas cluster. Lending creation and return confirmation use multi-document transactions so item availability and lending status change together. A standalone MongoDB server does not support these transactions.
+
+1. Copy `backend/.env.example` to `backend/.env` and set `MONGO_URI`, a random `JWT_SECRET` of at least 32 characters, and `FRONTEND_URL` to the frontend origin.
+2. Copy `frontend/.env.example` to `frontend/.env` and set `VITE_API_URL` to the backend URL ending in `/api`.
+3. In `backend`, run `npm ci` and `npm run dev`.
+4. In `frontend`, run `npm ci` and `npm run dev`.
+
+For deployment, set the same backend environment values in the hosting service and set `VITE_API_URL` in the frontend build environment. Set `FRONTEND_URL` to the deployed frontend origin. Never commit `.env` files or real credentials. Render service settings are maintained in Render and are not represented by a deployment manifest in this repository.
+
+## Backend workflow checks
+
+Run `npm test` from `backend` for database-free API checks. The two-account database workflow remains pending unless explicitly opted in with `WHO_HAS_IT_RUN_DB_TESTS=1`. Put `WHO_HAS_IT_TEST_MONGO_URI=<private connection string>` and `WHO_HAS_IT_TEST_DB_NAME=whohasit_test` in the ignored `backend/.env.test` file (or set those environment variables in the test shell). Use a dedicated MongoDB test database whose name ends in `_test`, with a database user limited to that database. The test refuses database names other than `whohasit_test` and never reads `MONGO_URI` from backend `.env`.

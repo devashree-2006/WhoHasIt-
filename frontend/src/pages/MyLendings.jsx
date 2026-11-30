@@ -12,6 +12,7 @@ import {
 import API from "../services/api";
 import { Html5QrcodeScanner } from "html5-qrcode";
 import { QRCodeSVG } from "qrcode.react";
+import { logout } from "../services/session";
 
 export default function MyLendings() {
   const [lendings, setLendings] = useState([]);
@@ -22,8 +23,10 @@ export default function MyLendings() {
   const [busyId, setBusyId] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
   const [activeScanId, setActiveScanId] = useState("");
+  const [cameraError, setCameraError] = useState("");
 
-  const user = JSON.parse(localStorage.getItem("user") || "{}");
+  let user = {};
+  try { user = JSON.parse(localStorage.getItem("user") || "{}"); } catch { /* The API remains the source of truth. */ }
   const currentUserId = user.id || user._id;
 
   const getTokenConfig = () => ({
@@ -33,6 +36,8 @@ export default function MyLendings() {
   });
 
   const fetchLendings = async () => {
+    setLoading(true);
+    setError("");
     try {
       const response = await API.get("/lendings", getTokenConfig());
       setLendings(response.data.lendings || []);
@@ -48,7 +53,11 @@ export default function MyLendings() {
   };
 
   useEffect(() => {
+    // This async loader sets state after the protected API request resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchLendings();
+    // Load once when opening this history page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleAcknowledge = async (id) => {
@@ -142,6 +151,8 @@ export default function MyLendings() {
       setError(
         err.response?.data?.message || "Return confirmation failed"
       );
+      setScanOpen(false);
+      setActiveScanId("");
     }
   };
 
@@ -162,12 +173,18 @@ export default function MyLendings() {
         scanner.clear().catch(() => {});
         handleConfirmReturn(decodedText);
       },
-      () => {}
+      (scanError) => {
+        if (/permission|camera|notallowed|notreadable/i.test(scanError)) {
+          setCameraError("Camera access isn’t available. Check your browser permissions and try again.");
+        }
+      }
     );
 
     return () => {
       scanner.clear().catch(() => {});
     };
+    // The scanner stays bound to the active QR session until it closes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scanOpen, activeScanId]);
 
   const pendingReturns = lendings.filter(
@@ -198,7 +215,7 @@ export default function MyLendings() {
           WhoHasIt<span>?</span>
         </h2>
 
-        <nav>
+        <nav aria-label="Main navigation">
           <Link to="/dashboard">
             <LayoutDashboard size={19} /> Dashboard
           </Link>
@@ -216,7 +233,7 @@ export default function MyLendings() {
           </Link>
         </nav>
 
-        <Link to="/login" className="logout-link">Logout</Link>
+        <button className="logout-link" onClick={logout}>Log out</button>
       </aside>
 
       <main className="dashboard-main">
@@ -228,13 +245,14 @@ export default function MyLendings() {
           <Handshake size={30} />
         </header>
 
-        {message && <p style={{ color: "green" }}>{message}</p>}
-        {error && <p style={{ color: "red" }}>{error}</p>}
+        {message && <p className="form-notice" role="status">{message}</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
 
         {scanOpen && (
           <section className="activity-section">
             <h3>Scan Return QR Code</h3>
             <p>Scan the QR code to confirm the item return.</p>
+            {cameraError && <p className="form-error" role="alert">{cameraError}</p>}
 
             <div
               id="qr-reader"
@@ -246,6 +264,7 @@ export default function MyLendings() {
               onClick={() => {
                 setScanOpen(false);
                 setActiveScanId("");
+                setCameraError("");
               }}
             >
               Cancel Scan
@@ -256,19 +275,19 @@ export default function MyLendings() {
         <section className="stats-grid">
           <div className="stat-card">
             <Handshake size={25} />
-            <h3>{lendings.length}</h3>
+            <h3>{loading ? "…" : error ? "—" : lendings.length}</h3>
             <p>Total Lendings</p>
           </div>
 
           <div className="stat-card">
             <Clock size={25} />
-            <h3>{pendingReturns}</h3>
+            <h3>{loading ? "…" : error ? "—" : pendingReturns}</h3>
             <p>Pending Returns</p>
           </div>
 
           <div className="stat-card">
             <CalendarDays size={25} />
-            <h3>{overdueItems}</h3>
+            <h3>{loading ? "…" : error ? "—" : overdueItems}</h3>
             <p>Overdue Items</p>
           </div>
         </section>
@@ -278,6 +297,8 @@ export default function MyLendings() {
 
           {loading ? (
             <p>Loading lending records...</p>
+          ) : error ? (
+            <div className="empty-state"><p>We couldn’t load your lending history.</p><button className="secondary-button" onClick={fetchLendings}>Try again</button></div>
           ) : lendings.length === 0 ? (
             <div className="empty-state">
               <Handshake size={45} />
@@ -314,7 +335,7 @@ export default function MyLendings() {
                     </p>
 
                     <p>
-                      Status: <strong>{lending.status}</strong>
+                      Status: <strong>{isReturned ? "Returned" : lending.borrowerAcknowledged ? "Received by borrower" : "Awaiting receipt"}</strong>
                     </p>
 
                     {!isReturned && isBorrower && (
