@@ -21,6 +21,12 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  let firstName = "";
+  try {
+    firstName = JSON.parse(localStorage.getItem("user") || "{}").name?.trim().split(/\s+/)[0] || "";
+  } catch {
+    // Dashboard data still loads from the API when the cached profile is unavailable.
+  }
 
   useEffect(() => {
     const fetchDashboardData = async () => {
@@ -107,12 +113,13 @@ export default function Dashboard() {
 
         <section className="welcome-section">
           <div>
-            <h2>Keep track of what you lend.</h2>
+            <p className="eyebrow">Your sharing, in one place</p>
+            <h2>{firstName ? `Welcome back, ${firstName}.` : "Welcome to WhoHasIt."}</h2>
             <p>
-              Manage your belongings and never lose track of borrowed items.
+              Keep your belongings organized and know what’s out, who has it, and when it’s due back.
             </p>
             <Link to="/items" className="primary-button">
-              Manage My Items <ArrowRight size={17} />
+              Manage your items <ArrowRight size={17} />
             </Link>
           </div>
           <Package size={75} />
@@ -122,50 +129,69 @@ export default function Dashboard() {
           <div className="stat-card">
             <Package size={25} />
             <h3>{loading ? "…" : error ? "—" : itemCount}</h3>
-            <p>My Items</p>
+            <p>Items you own</p>
             <Link to="/items">
-              Explore <ArrowRight size={15} />
+              View items <ArrowRight size={15} />
             </Link>
           </div>
 
           <div className="stat-card">
             <Handshake size={25} />
             <h3>{loading ? "…" : error ? "—" : lendingCount}</h3>
-            <p>My Lendings</p>
+            <p>Lending records</p>
             <Link to="/lendings">
-              Explore <ArrowRight size={15} />
+              View lendings <ArrowRight size={15} />
             </Link>
           </div>
 
           <div className="stat-card">
             <Bell size={25} />
             <h3>{loading ? "…" : error ? "—" : notificationCount}</h3>
-            <p>Unread Notifications</p>
+            <p>Unread updates</p>
             <Link to="/notifications">
-              Explore <ArrowRight size={15} />
+              View updates <ArrowRight size={15} />
             </Link>
           </div>
         </section>
 
         <section className="activity-section">
-          <div>
-            <h2>Recent Activity</h2>
+          <div className="section-heading">
+            <div><p className="eyebrow">At a glance</p><h2>Recent activity</h2></div>
+            <Link to="/lendings">Lending history <ArrowRight size={15} /></Link>
+          </div>
 
             {loading ? (
-              <p>Loading activity...</p>
+              <p role="status">Loading your activity…</p>
             ) : error ? (
-              <p>Activity could not be loaded.</p>
+              <p>Your activity is unavailable until the dashboard reloads.</p>
             ) : recentActivity.length === 0 ? (
-              <p>Your lending activity will appear here.</p>
+              <div className="empty-state">
+                <Clock size={34} />
+                <h3>Your activity will show up here</h3>
+                <p>When you lend or borrow something, you’ll find the latest update here.</p>
+                <Link to="/items" className="secondary-button">Browse your items</Link>
+              </div>
             ) : (
-              recentActivity.map((lending) => (
-                <p key={lending._id}>
-                  {lending.item?.name || "Item"} — {lending.status === "returned" ? "Returned" : "With borrower"}
-                </p>
-              ))
+              <div className="activity-list">
+                {recentActivity.map((lending) => {
+                  const state = lending.status === "returned"
+                    ? "Returned"
+                    : lending.borrowerAcknowledged
+                      ? "Receipt confirmed"
+                      : "Awaiting receipt";
+                  return (
+                    <div className="activity-row" key={lending._id}>
+                      <span className="activity-icon"><Handshake size={18} /></span>
+                      <div>
+                        <strong>{lending.item?.name || "Item"}</strong>
+                        <p>{state} · {lending.status === "returned" ? "Back with its owner" : `Borrowed by ${lending.borrower?.name || "a borrower"}`}</p>
+                      </div>
+                      <span className={`status-pill ${lending.status === "returned" ? "returned" : "active"}`}>{state}</span>
+                    </div>
+                  );
+                })}
+              </div>
             )}
-          </div>
-          <Clock size={28} />
         </section>
 
         <section className="quick-actions">

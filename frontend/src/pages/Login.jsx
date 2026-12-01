@@ -1,7 +1,7 @@
 ﻿
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, LockKeyhole, Mail } from "lucide-react";
+import { ArrowRight, Handshake, LockKeyhole, Mail, Package } from "lucide-react";
 import API from "../services/api";
 
 export default function Login() {
@@ -38,12 +38,22 @@ export default function Login() {
 
   return (
     <div className="auth-page">
-      <div className="auth-card">
-        <div className="brand">
-          <div className="brand-icon">W</div>
+      <section className="auth-intro" aria-label="About WhoHasIt">
+        <div className="auth-brand">
+          <span className="brand-icon"><Package size={21} /></span>
           <span>WhoHasIt?</span>
         </div>
-
+        <div className="auth-intro-copy">
+          <p className="eyebrow">A little more peace of mind</p>
+          <h2>Know who has what.</h2>
+          <p>Keep the things you share organized, from the first handoff to the day they come home.</p>
+        </div>
+        <div className="auth-points" aria-label="What you can do">
+          <span><Package size={16} /> Track your items</span>
+          <span><Handshake size={16} /> Stay on top of lending</span>
+        </div>
+      </section>
+      <div className="auth-card">
         <h1>Welcome back!</h1>
         <p className="subtitle">Keep track of everything you lend.</p>
 
